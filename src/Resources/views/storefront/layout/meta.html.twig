@@ -54,7 +54,7 @@
                 });
             </script>
         {% endif %}
-        {% if axitraceConfig.consent.mode == 'off' and axitraceConfig.trackingStatusUrl is not defined %}
+        {% if axitraceConfig.consent.mode == 'off' and axitraceConfig.trackingStatusUrl is not defined and (axitraceConfig.scriptSources is not defined or axitraceConfig.scriptSources|length < 2) %}
             {# Gating off: emit the loader tag statically, preserving the pre-0.2.0
                load timing. Not with excluded customer groups: the bootstrap must
                first ask whether this visitor may be tracked at all, then injects
@@ -67,7 +67,11 @@
 
                The SDK is initialised without requireConsent in this mode: the
                AxiTrace workspace consent policy alone decides whether the SDK may
-               track, exactly as it does for a plain script snippet on any site. #}
+               track, exactly as it does for a plain script snippet on any site.
+
+               Not with a fallback source either (tracking domain, shop-domain relay):
+               a static tag that an ad blocker blocks cannot hand over to the next
+               source, so the bootstrap injects the tags one at a time instead. #}
             <script defer src="{{ axitraceScriptUrl }}" data-axitrace-sdk="1"></script>
         {% endif %}
         <script>
@@ -152,6 +156,14 @@
                             if (gated) {
                                 options.requireConsent = true;
                                 options.consentCookie = consent.cookie;
+                            }
+                            // SDK 0.28 transport chain: tracking domain -> stat.axitrace.com
+                            // -> the shop-domain relay (StorefrontSubscriber::transportEntries).
+                            if (Array.isArray(config.eventBases) && config.eventBases.length) {
+                                options.eventBases = config.eventBases;
+                            }
+                            if (Array.isArray(config.scriptSources) && config.scriptSources.length) {
+                                options.scriptSources = config.scriptSources;
                             }
                             window.Axitrace.init(options);
                             if (gated && typeof window.Axitrace.grant === 'function') {
@@ -270,6 +282,53 @@
                     }
                 }
 
+                // Where the SDK can be loaded from, in order: config.sdkUrl first (the
+                // tracking domain or stat.axitrace.com), then every other entry of
+                // config.scriptSources - a classic entry serves /axitrack.js, the
+                // shop-domain relay entry its `l` op (the SDK build bundled in the plugin).
+                function sdkSources() {
+                    var list = config.sdkUrl ? [config.sdkUrl] : [];
+                    var sources = Array.isArray(config.scriptSources) ? config.scriptSources : [];
+                    for (var i = 0; i < sources.length; i++) {
+                        var entry = sources[i];
+                        if (!entry || typeof entry.base !== 'string' || entry.base === '') {
+                            continue;
+                        }
+                        var base = entry.base.replace(/\/+$/, '');
+                        var url = null;
+                        if (entry.map && typeof entry.map === 'object') {
+                            if (typeof entry.map.l === 'string') {
+                                url = base + entry.map.l;
+                            }
+                        } else {
+                            url = base + '/axitrack.js';
+                        }
+                        if (url && list.indexOf(url) === -1) {
+                            list.push(url);
+                        }
+                    }
+                    return list;
+                }
+
+                // One tag at a time; a tag that fails to load (an ad blocker, a network
+                // error) is replaced by the next source.
+                function injectSdk(sources, index) {
+                    if (index >= sources.length) {
+                        return;
+                    }
+                    var script = document.createElement('script');
+                    script.src = sources[index];
+                    script.defer = true;
+                    script.setAttribute('data-axitrace-sdk', '1');
+                    script.onerror = function () {
+                        if (script.parentNode) {
+                            script.parentNode.removeChild(script);
+                        }
+                        injectSdk(sources, index + 1);
+                    };
+                    (document.head || document.documentElement).appendChild(script);
+                }
+
                 // Idempotent: concurrent grant signals (e.g. event + poll firing in the
                 // same tick) produce exactly one script tag and exactly one init chain.
                 function loadAndInit() {
@@ -314,12 +373,8 @@
 
                 function injectAndInit() {
                     try {
-                        if (!document.querySelector('script[data-axitrace-sdk]') && config.sdkUrl) {
-                            var script = document.createElement('script');
-                            script.src = config.sdkUrl;
-                            script.defer = true;
-                            script.setAttribute('data-axitrace-sdk', '1');
-                            (document.head || document.documentElement).appendChild(script);
+                        if (!document.querySelector('script[data-axitrace-sdk]')) {
+                            injectSdk(sdkSources(), 0);
                         }
                     } catch (e) {
                         // Injecting the tag must never break the storefront page.

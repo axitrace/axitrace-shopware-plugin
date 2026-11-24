@@ -46,6 +46,7 @@ final class DomainProofController
             $request->getHost(),
             $this->config->getPublicKey($salesChannelId),
             $this->config->getSecretKey($salesChannelId),
+            $this->config->getRelayCredentials()?->fingerprint(),
         );
 
         $response = new JsonResponse($answer['body'], $answer['status']);

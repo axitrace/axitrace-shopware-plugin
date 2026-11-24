@@ -33,6 +33,24 @@ services:
         tags:
             - kernel.event_subscriber
 
+    AxitraceShopware6\Relay\ShopwareRelayAdapter:
+        arguments:
+            - '@AxitraceShopware6\Config\PluginConfig'
+            - '@http_client'
+            - '@cache.object'
+            - '@logger'
+            - '@clock'
+            - '@AxitraceShopware6\HttpClient\IngestionApiClient'
+
+    # Shop-domain relay: kernel.request above session start and routing.
+    AxitraceShopware6\Relay\ShopwareRelaySubscriber:
+        arguments:
+            - '@AxitraceShopware6\Relay\ShopwareRelayAdapter'
+            - '@AxitraceShopware6\Config\PluginConfig'
+            - '@logger'
+        tags:
+            - kernel.event_subscriber
+
     AxitraceShopware6\CookieConsent\AxiTraceCookieProvider:
         decorates: Shopware\Storefront\Framework\Cookie\CookieProviderInterface
         arguments:

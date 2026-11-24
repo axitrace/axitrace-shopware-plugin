@@ -7,6 +7,7 @@ namespace AxitraceShopware6\Config;
 use AxitraceShopware6\Consent\ConsentGate;
 use AxitraceShopware6\Consent\ConsentMode;
 use AxitraceShopware6\Normalizer\ConversionValueBasis;
+use AxitraceShopware6\Relay\Core\RelayCredentials;
 use Psr\Log\LoggerInterface;
 use Shopware\Core\System\SystemConfig\SystemConfigService;
 
@@ -383,6 +384,50 @@ final class PluginConfig
     {
         $this->systemConfigService->set(self::RUNTIME_DOMAIN . 'storeDomainStatus', $status);
         $this->systemConfigService->set(self::STORE_DOMAIN_STATUS_TEXT_KEY, $text);
+    }
+
+    // -------------------------------------------------------------------------
+    // Shop-domain relay credentials (shop-wide, runtime: removed on uninstall)
+    // -------------------------------------------------------------------------
+
+    private const RELAY_KEY = self::RUNTIME_DOMAIN . 'relayKey';
+    private const RELAY_PARAM = self::RUNTIME_DOMAIN . 'relayParam';
+
+    /**
+     * The shop-domain relay key and query parameter, or null when none (or
+     * malformed ones) are stored. The key never reaches a storefront page; the
+     * page only carries the parameter.
+     */
+    public function getRelayCredentials(): ?RelayCredentials
+    {
+        return RelayCredentials::fromStored(
+            $this->systemConfigService->get(self::RELAY_KEY),
+            $this->systemConfigService->get(self::RELAY_PARAM),
+        );
+    }
+
+    public function setRelayCredentials(RelayCredentials $credentials): void
+    {
+        $this->systemConfigService->set(self::RELAY_KEY, $credentials->key);
+        $this->systemConfigService->set(self::RELAY_PARAM, $credentials->param);
+    }
+
+    /**
+     * The stored relay credentials, generated (32 random bytes for the key, 4
+     * for the parameter) and stored first when there are none. Called before
+     * every store domain claim, so the key reaches AxiTrace with the claim made
+     * on activation, on update, after the settings are saved and once a day.
+     */
+    public function ensureRelayCredentials(): RelayCredentials
+    {
+        $stored = $this->getRelayCredentials();
+        if ($stored !== null) {
+            return $stored;
+        }
+        $fresh = RelayCredentials::generate(random_bytes(32), random_bytes(4));
+        $this->setRelayCredentials($fresh);
+
+        return $fresh;
     }
 
     // -------------------------------------------------------------------------

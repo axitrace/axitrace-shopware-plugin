@@ -5,3 +5,5 @@ vendor/
 *.swo
 .DS_Store
 .phpunit.result.cache
+# The SDK build the release ZIP bundles (scripts/build-zip.sh); web-sdk/ is the source.
+src/Resources/relay/

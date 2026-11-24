@@ -44,6 +44,17 @@ rsync -a \
     --exclude='.DS_Store' \
     "${PLUGIN_DIR}/" "${STAGING}/"
 
+# The built web SDK for the shop-domain relay (`/?<param>=l`), so a shop whose
+# visitors block stat.axitrace.com still loads the SDK from its own domain. The
+# plugin never downloads code at runtime: the file ships inside the ZIP only
+# (web-sdk/ is the single source of the SDK).
+SDK_MIN="${REPO_ROOT}/web-sdk/velitrack-sdk.min.js"
+[ -s "${SDK_MIN}" ] || { echo "build-zip: ${SDK_MIN} is missing - run: cd web-sdk && npm run build" >&2; exit 1; }
+SDK_VERSION="$(python3 -c 'import json,sys;print(json.load(open(sys.argv[1]))["version"])' "${REPO_ROOT}/web-sdk/package.json")"
+grep -q "\"${SDK_VERSION}\"" "${SDK_MIN}" || { echo "build-zip: velitrack-sdk.min.js is not the ${SDK_VERSION} build - run: cd web-sdk && npm run build" >&2; exit 1; }
+mkdir -p "${STAGING}/src/Resources/relay"
+cp "${SDK_MIN}" "${STAGING}/src/Resources/relay/sdk.min.js"
+
 # Produce the ZIP from the parent of the staging directory so paths inside the
 # archive begin with AxitraceShopware6/...
 # Remove any previous archive first: `zip -r` UPDATES an existing archive in

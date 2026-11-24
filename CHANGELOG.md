@@ -7,6 +7,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added
+- **Tracking keeps working when a visitor's ad blocker blocks AxiTrace's hosts.** The shop's own domain now relays the SDK traffic as a last fallback: `Relay\ShopwareRelaySubscriber` (on `kernel.request` above the session start and the router, so no session, routing, controller or template runs) answers `<storefront>/?<param>=c|s|l|k` with the shared relay core (`src/Relay/Core`, synced from `php-relay-core`). The page renders the SDK 0.28 transport chain (`eventBases`, `scriptSources`: tracking domain -> stat.axitrace.com -> the storefront's relay), and the bootstrap loads the SDK from the next source when one is blocked (with a fallback source the SDK tag is injected by the bootstrap instead of rendered statically). The relay forwards only an allow-list of headers and the `vt_vid` cookie (never the Shopware session) to the ingestion host of the server-side events, signs every forward with a relay key (`axitrace-proxy-v1`), answers 503 after 5 ingestion failures in a minute, and re-sets `vt_vid` and the stored ad click ids from the server for their full lifetime (Safari). The relay key and the parameter (a neutral name from a fixed pool) are generated before the first store domain claim (activation, update, settings save, daily task); the key goes to AxiTrace in the claim and is activated when the domain proof serves its fingerprint (`relay_key_fp`). Requires the secret key. The ZIP bundles the built SDK (`src/Resources/relay/sdk.min.js`, `scripts/build-zip.sh`); nothing is downloaded at runtime.
+
 ## [0.8.1] - 2026-11-23
 
 ### Fixed

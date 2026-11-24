@@ -53,6 +53,18 @@ final class DomainProofTest extends TestCase
         self::assertSame(hash_hmac('sha256', self::NONCE . '|shop.example|' . self::PK, self::SK), $answer['body']['signature']);
     }
 
+    public function testASignedProofServesTheRelayKeyFingerprint(): void
+    {
+        $fingerprint = hash('sha256', str_repeat('k', 43));
+
+        $signed = DomainProof::answer(self::NONCE, 'shop.example', self::PK, self::SK, $fingerprint);
+        self::assertSame(['axitrace_domain_proof', 'public_key', 'nonce', 'platform', 'signature', 'relay_key_fp'], array_keys($signed['body']));
+        self::assertSame($fingerprint, $signed['body']['relay_key_fp']);
+
+        $unsigned = DomainProof::answer(self::NONCE, 'shop.example', self::PK, '', $fingerprint);
+        self::assertArrayNotHasKey('relay_key_fp', $unsigned['body'], 'only a signed proof can activate a relay key');
+    }
+
     /**
      * @return iterable<string, array{string}>
      */

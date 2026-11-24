@@ -7,9 +7,12 @@ namespace AxitraceShopware6\Subscriber;
 use AxitraceShopware6\Config\PluginConfig;
 use AxitraceShopware6\Exclusion\CustomerGroupExclusion;
 use AxitraceShopware6\Normalizer\PinterestCatalogIdResolver;
+use AxitraceShopware6\Relay\Core\TransportEntries;
+use AxitraceShopware6\Relay\ShopwareRelayAdapter;
 use AxitraceShopware6\Storefront\PurchaseContextProvider;
 use Psr\Log\LoggerInterface;
 use Shopware\Core\Checkout\Cart\LineItem\LineItem;
+use Shopware\Core\SalesChannelRequest;
 use Shopware\Storefront\Event\StorefrontRenderEvent;
 use Shopware\Storefront\Page\Checkout\Confirm\CheckoutConfirmPage;
 use Shopware\Storefront\Page\Checkout\Finish\CheckoutFinishPage;
@@ -119,6 +122,12 @@ final class StorefrontSubscriber implements EventSubscriberInterface
             ],
         ];
 
+        // SDK 0.28 transport chain (eventBases, scriptSources): the tracking domain
+        // when one is set -> stat.axitrace.com -> the shop-domain relay
+        // `<storefront>/?<param>=<op>` when it is active (ShopwareRelaySubscriber).
+        // Shop-level data only, so the shared HTTP cache may serve it to anyone.
+        $config = array_merge($config, $this->transportEntries($salesChannelId, $trackingDomain, (string) $request->attributes->get(SalesChannelRequest::ATTRIBUTE_STOREFRONT_URL, '')));
+
         // Customer groups excluded from tracking: only the fact that the Sales
         // Channel HAS excluded groups is rendered (the same for every visitor, so
         // safe in the shared HTTP cache). Whether THIS visitor is excluded is asked
@@ -148,6 +157,22 @@ final class StorefrontSubscriber implements EventSubscriberInterface
                 $event->getSalesChannelContext()->getCurrency()->getIsoCode(),
             );
         }
+    }
+
+    /**
+     * @return array{eventBases: list<array<string, mixed>>, scriptSources: list<array<string, mixed>>}
+     */
+    private function transportEntries(string $salesChannelId, string $trackingDomain, string $storefrontUrl): array
+    {
+        $credentials = $this->config->getSecretKey($salesChannelId) !== '' ? $this->config->getRelayCredentials() : null;
+
+        return TransportEntries::build(
+            $trackingDomain !== self::DEFAULT_TRACKING_DOMAIN ? 'https://' . $trackingDomain : '',
+            'https://' . self::DEFAULT_TRACKING_DOMAIN,
+            $storefrontUrl,
+            $credentials?->param,
+            ShopwareRelayAdapter::isLibraryBundled(),
+        );
     }
 
     /**

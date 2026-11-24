@@ -187,6 +187,16 @@ final class IngestionApiClient
         return $payload;
     }
 
+    /**
+     * The ingestion origin every server-side call goes to (stat.axitrace.com
+     * unless the override passed the checks below); the shop-domain relay
+     * forwards there too.
+     */
+    public function baseUrl(): string
+    {
+        return $this->baseUrl;
+    }
+
     private function resolveBaseUrl(?string $override): string
     {
         if ($override === null || $override === '') {

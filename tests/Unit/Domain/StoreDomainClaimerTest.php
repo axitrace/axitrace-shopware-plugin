@@ -79,12 +79,17 @@ final class StoreDomainClaimerTest extends TestCase
         [$first, $second] = $this->requests;
         self::assertSame('POST', $first['method']);
         self::assertSame('https://axitrace.com/api/public/store-domains/claim', $first['url']);
+        // The secret-key claim carries the shop-domain relay key, generated before the first claim.
+        $relayKey = $this->stored['AxitraceShopware6.runtime.relayKey|'] ?? null;
+        self::assertIsString($relayKey);
+        self::assertMatchesRegularExpression('/^[A-Za-z0-9_-]{43}$/', $relayKey);
+        self::assertIsString($this->stored['AxitraceShopware6.runtime.relayParam|'] ?? null);
         self::assertSame(
-            ['public_key' => self::PK_A, 'platform' => 'shopware', 'hosts' => ['shop.example', 'www.shop.example']],
+            ['public_key' => self::PK_A, 'platform' => 'shopware', 'hosts' => ['shop.example', 'www.shop.example'], 'relay_key' => $relayKey],
             json_decode((string) $first['options']['body'], true),
         );
         self::assertContains('Authorization: Basic ' . base64_encode(self::SK_A . ':'), $first['options']['headers']);
-        self::assertSame(['public_key' => self::PK_B, 'platform' => 'shopware', 'hosts' => ['shop-b.example']], json_decode((string) $second['options']['body'], true));
+        self::assertSame(['public_key' => self::PK_B, 'platform' => 'shopware', 'hosts' => ['shop-b.example']], json_decode((string) $second['options']['body'], true), 'no relay key without a secret key');
         self::assertEmpty(array_filter($second['options']['headers'], static fn (string $h) => str_starts_with($h, 'Authorization')));
 
         self::assertSame(['shop.example', 'www.shop.example', 'shop-b.example'], array_column($status['hosts'], 'host'));

@@ -16,6 +16,9 @@ namespace AxitraceShopware6\Domain;
  * without any DNS change by the merchant.
  *
  * The body has exactly the keys AxiTrace accepts; anything more is refused there.
+ * A signed proof also serves `relay_key_fp`, the sha256 of the shop-domain relay
+ * key: AxiTrace activates the relay key it received in the claim only when the
+ * verified store serves its fingerprint. The key itself is never served.
  */
 final class DomainProof
 {
@@ -25,7 +28,7 @@ final class DomainProof
     /**
      * @return array{status: int, body: array<string, int|string>}
      */
-    public static function answer(string $nonce, string $host, string $publicKey, string $secretKey): array
+    public static function answer(string $nonce, string $host, string $publicKey, string $secretKey, ?string $relayKeyFingerprint = null): array
     {
         if (preg_match(self::NONCE_REGEX, $nonce) !== 1) {
             return ['status' => 400, 'body' => ['error' => 'invalid_nonce']];
@@ -44,6 +47,9 @@ final class DomainProof
         $host = self::normalizeHost($host);
         if ($secretKey !== '' && $host !== '') {
             $body['signature'] = hash_hmac('sha256', $nonce . '|' . $host . '|' . $publicKey, $secretKey);
+            if ($relayKeyFingerprint !== null) {
+                $body['relay_key_fp'] = $relayKeyFingerprint;
+            }
         }
 
         return ['status' => 200, 'body' => $body];

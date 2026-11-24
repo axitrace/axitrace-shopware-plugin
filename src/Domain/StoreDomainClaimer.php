@@ -34,6 +34,10 @@ use Symfony\Contracts\HttpClient\HttpClientInterface;
  * Runs after the settings are saved, on activation and update, and once a day
  * (AxitraceClaimStoreDomainTask). The claim always goes to axitrace.com, never
  * to the ingestion host.
+ *
+ * Each claim made with a secret key also carries the shop-domain relay key
+ * (`relay_key`, generated before the first claim: PluginConfig::ensureRelayCredentials());
+ * AxiTrace keeps it pending until the proof serves its fingerprint.
  */
 final class StoreDomainClaimer
 {
@@ -76,11 +80,12 @@ final class StoreDomainClaimer
             $previous[$entry['host']] = $entry;
         }
 
+        $relayKey = $this->relayKey();
         $hosts = [];
         $error = null;
         foreach ($groups as $group) {
             foreach (array_chunk($group['hosts'], self::MAX_HOSTS_PER_CLAIM) as $chunk) {
-                $result = $this->claim($group['publicKey'], $group['secretKey'], $chunk);
+                $result = $this->claim($group['publicKey'], $group['secretKey'], $chunk, $relayKey);
                 if (\is_string($result)) {
                     $error ??= $result;
                     foreach ($chunk as $host) {
@@ -140,28 +145,45 @@ final class StoreDomainClaimer
     }
 
     /**
+     * The relay key the claims carry, generated first when there is none. A
+     * failure costs only the relay (the claim itself goes on): it is logged at
+     * critical and retried with the next claim.
+     */
+    private function relayKey(): ?string
+    {
+        try {
+            return $this->config->ensureRelayCredentials()->key;
+        } catch (\Throwable $e) {
+            $this->logger->critical('AxiTrace: the shop-domain relay key could not be generated: ' . $e::class . ': ' . $e->getMessage());
+
+            return null;
+        }
+    }
+
+    /**
      * @param list<string> $hosts
      *
      * @return list<array{host: string, status: string, reason: string|null, browser_events_rejected: bool}>|string the hosts, or an error code
      */
-    private function claim(string $publicKey, string $secretKey, array $hosts): array|string
+    private function claim(string $publicKey, string $secretKey, array $hosts, ?string $relayKey): array|string
     {
         $headers = [
             'Content-Type' => 'application/json',
             'Accept'       => 'application/json',
             'User-Agent'   => 'AxiTrace-Shopware/' . PluginVersion::VERSION,
         ];
+        $payload = ['public_key' => $publicKey, 'platform' => DomainProof::PLATFORM, 'hosts' => $hosts];
         if ($secretKey !== '') {
             $headers['Authorization'] = 'Basic ' . base64_encode($secretKey . ':');
+            if ($relayKey !== null) {
+                $payload['relay_key'] = $relayKey;
+            }
         }
 
         try {
             $response = $this->httpClient->request('POST', $this->baseUrl . self::CLAIM_PATH, [
                 'headers'       => $headers,
-                'body'          => json_encode(
-                    ['public_key' => $publicKey, 'platform' => DomainProof::PLATFORM, 'hosts' => $hosts],
-                    \JSON_THROW_ON_ERROR | \JSON_UNESCAPED_SLASHES,
-                ),
+                'body'          => json_encode($payload, \JSON_THROW_ON_ERROR | \JSON_UNESCAPED_SLASHES),
                 'timeout'       => 10,
                 'max_duration'  => 20,
                 'max_redirects' => 0,

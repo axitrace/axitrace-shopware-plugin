@@ -35,6 +35,7 @@ use Shopware\Core\Framework\DataAbstractionLayer\Search\Criteria;
 use Shopware\Core\Framework\DataAbstractionLayer\Search\EntitySearchResult;
 use Shopware\Core\System\Currency\CurrencyEntity;
 use Shopware\Core\System\SalesChannel\SalesChannelContext;
+use Shopware\Core\SalesChannelRequest;
 use Shopware\Core\System\SystemConfig\SystemConfigService;
 use Shopware\Storefront\Event\StorefrontRenderEvent;
 use Shopware\Storefront\Page\Checkout\Confirm\CheckoutConfirmPage;
@@ -92,12 +93,70 @@ final class StorefrontSubscriberTest extends TestCase
         self::assertStringNotContainsString('0191d3d2c1ce7a2ba9d1f2f2c8b1ab2b', (string) json_encode($config), 'the page is shared by the HTTP cache: no group and no visitor decision in it');
     }
 
+    public function testTransportChainWithoutRelayIsStatOnly(): void
+    {
+        [$subscriber, $context] = $this->subscriber();
+        $event = new StorefrontRenderEvent('view', [], Request::create('/'), $context);
+        $subscriber->onStorefrontRender($event);
+
+        $config = $event->getParameters()['axitraceConfig'];
+        self::assertSame([['kind' => 'stat', 'base' => 'https://stat.axitrace.com']], $config['eventBases']);
+        self::assertSame([['kind' => 'stat', 'base' => 'https://stat.axitrace.com']], $config['scriptSources']);
+    }
+
+    public function testTransportChainCarriesTrackingDomainAndTheShopDomainRelay(): void
+    {
+        $relayKey = str_repeat('k', 43);
+        [$subscriber, $context] = $this->subscriber(extraConfig: [
+            'AxitraceShopware6.config.trackingDomain' => 'pixel.shop.example',
+            'AxitraceShopware6.config.secretKey' => 'sk_live_abcdefghijklmnop1234',
+            'AxitraceShopware6.runtime.relayKey' => $relayKey,
+            'AxitraceShopware6.runtime.relayParam' => 'nuzivok',
+        ]);
+        $request = Request::create('/');
+        $request->attributes->set(SalesChannelRequest::ATTRIBUTE_STOREFRONT_URL, 'https://shop.example/de');
+        $event = new StorefrontRenderEvent('view', [], $request, $context);
+        $subscriber->onStorefrontRender($event);
+
+        $config = $event->getParameters()['axitraceConfig'];
+        $classic = [['kind' => 'cname', 'base' => 'https://pixel.shop.example'], ['kind' => 'stat', 'base' => 'https://stat.axitrace.com']];
+        $map = ['c' => '/?nuzivok=c', 's' => '/?nuzivok=s', 'k' => '/?nuzivok=k'];
+        self::assertSame([...$classic, ['kind' => 'origin', 'base' => 'https://shop.example/de', 'map' => $map]], $config['eventBases']);
+        self::assertSame($config['eventBases'], $config['scriptSources'], 'no bundled SDK in a source checkout: the relay is no script source');
+        self::assertStringNotContainsString($relayKey, (string) json_encode($config), 'the relay key never reaches a page');
+    }
+
+    public function testNoRelayEntryWithoutTheSecretKey(): void
+    {
+        [$subscriber, $context] = $this->subscriber(extraConfig: [
+            'AxitraceShopware6.runtime.relayKey' => str_repeat('k', 43),
+            'AxitraceShopware6.runtime.relayParam' => 'nuzivok',
+        ]);
+        $request = Request::create('/');
+        $request->attributes->set(SalesChannelRequest::ATTRIBUTE_STOREFRONT_URL, 'https://shop.example');
+        $event = new StorefrontRenderEvent('view', [], $request, $context);
+        $subscriber->onStorefrontRender($event);
+
+        self::assertSame([['kind' => 'stat', 'base' => 'https://stat.axitrace.com']], $event->getParameters()['axitraceConfig']['eventBases']);
+    }
+
+    public function testBootstrapFallsBackToTheNextSdkSourceAndPassesTheChain(): void
+    {
+        $template = file_get_contents(__DIR__ . '/../../../src/Resources/views/storefront/layout/meta.html.twig');
+        self::assertIsString($template);
+
+        self::assertStringContainsString('script.onerror = function () {', $template);
+        self::assertStringContainsString('injectSdk(sources, index + 1);', $template);
+        self::assertStringContainsString('options.eventBases = config.eventBases;', $template);
+        self::assertStringContainsString('options.scriptSources = config.scriptSources;', $template);
+    }
+
     public function testBootstrapAsksTheTrackingStatusBeforeTheSdkLoads(): void
     {
         $template = file_get_contents(__DIR__ . '/../../../src/Resources/views/storefront/layout/meta.html.twig');
         self::assertIsString($template);
 
-        self::assertStringContainsString("{% if axitraceConfig.consent.mode == 'off' and axitraceConfig.trackingStatusUrl is not defined %}", $template, 'no static SDK tag when the visitor must be checked first');
+        self::assertStringContainsString("{% if axitraceConfig.consent.mode == 'off' and axitraceConfig.trackingStatusUrl is not defined and (axitraceConfig.scriptSources is not defined or axitraceConfig.scriptSources|length < 2) %}", $template, 'no static SDK tag when the visitor must be checked first, nor when a blocked tag must fall back to the next source');
         $loadAndInit = substr($template, (int) strpos($template, 'function loadAndInit()'), (int) strpos($template, 'function injectAndInit()') - (int) strpos($template, 'function loadAndInit()'));
         self::assertStringContainsString('window.fetch(config.trackingStatusUrl', $loadAndInit);
         self::assertStringContainsString('status.track === false', $loadAndInit);
@@ -261,7 +320,8 @@ final class StorefrontSubscriberTest extends TestCase
     }
 
     /**
-     * @param list<string> $excludedGroups
+     * @param list<string>         $excludedGroups
+     * @param array<string, mixed> $extraConfig    more system_config values (key => value)
      *
      * @return array{StorefrontSubscriber, SalesChannelContext}
      */
@@ -271,9 +331,10 @@ final class StorefrontSubscriberTest extends TestCase
         array $excludedGroups = [],
         ?OrderEntity $finishOrder = null,
         bool $repositoryFails = false,
+        array $extraConfig = [],
     ): array {
         $configService = $this->createMock(SystemConfigService::class);
-        $configService->method('get')->willReturnCallback(static fn (string $key) => match ($key) {
+        $configService->method('get')->willReturnCallback(static fn (string $key) => \array_key_exists($key, $extraConfig) ? $extraConfig[$key] : match ($key) {
             'AxitraceShopware6.config.enabled' => $enabled,
             'AxitraceShopware6.config.excludedCustomerGroups' => $excludedGroups,
             'AxitraceShopware6.config.publicKey' => 'pk_test_abcdef1234567890abcdef1234567890',
