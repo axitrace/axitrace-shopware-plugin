@@ -12,6 +12,14 @@ namespace AxitraceShopware6\Relay\Core;
 final class RelayResponse
 {
     /**
+     * Marks an answer the relay made itself (never one it forwarded from ingestion): the web SDK
+     * treats any non-2xx carrying it as a transport failure and tries the next chain entry, so
+     * a relay refusal (unknown op, relay off, ingestion unreachable) is never mistaken for an
+     * ingestion validation answer. Neutral name: no tracking stem a filter list could match.
+     */
+    public const OWN_ANSWER_HEADER = 'X-Axi-R';
+
+    /**
      * @param list<array{0: string, 1: string}> $headers
      */
     public function __construct(
@@ -21,12 +29,13 @@ final class RelayResponse
     ) {
     }
 
-    /** A JSON error answer that never echoes request input. */
+    /** A JSON error answer of the relay itself that never echoes request input. */
     public static function error(int $status, string $code): self
     {
         return new self($status, [
             ['Content-Type', 'application/json; charset=utf-8'],
             ['Cache-Control', 'no-store'],
+            [self::OWN_ANSWER_HEADER, '1'],
         ], '{"error":"' . $code . '"}');
     }
 
