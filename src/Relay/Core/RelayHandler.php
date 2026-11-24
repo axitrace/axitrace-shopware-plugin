@@ -36,7 +36,7 @@ final class RelayHandler
 
         $op = $request->op();
         if ($op === RelayOp::Library) {
-            return RelayLibrary::serve($request, $config->libraryFile);
+            return RelayLibrary::serve($request, $config->libraryFile, $this->platform);
         }
         if ($op === RelayOp::Keep) {
             return new RelayResponse(204, array_merge([['Cache-Control', 'no-store']], CookieKeeper::headers($request, $this->platform->now())), '');
